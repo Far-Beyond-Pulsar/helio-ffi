@@ -1,7 +1,7 @@
 //! Bootstrap helper that creates wgpu device/queue and surface from raw Win32 handles.
 //!
 //! These functions are compiled into the helio_ffi static/dynamic library so that
-//! C++ callers do not need to create a separate Rust crate for wgpu bootstrapping.
+//! C++ callers do not need a separate Rust crate for wgpu bootstrapping.
 
 use std::num::NonZeroIsize;
 use std::ptr;
@@ -14,7 +14,6 @@ use raw_window_handle::{
 };
 
 // ── Win32 window wrapper ───────────────────────────────────────────────────────
-// Implements the raw-window-handle traits so wgpu can create a Surface from an HWND.
 
 struct Win32Window {
     hwnd: isize,
@@ -46,8 +45,6 @@ unsafe impl Sync for Win32Window {}
 struct BootstrapState {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
-    debug_cam_buf: wgpu::Buffer,
-    cull_stats_buf: wgpu::Buffer,
     surface: Option<wgpu::Surface<'static>>,
     format: wgpu::TextureFormat,
     width: u32,
@@ -65,7 +62,9 @@ static mut CURRENT_FRAME: Option<CurrentFrame> = None;
 // ── Exported C functions ───────────────────────────────────────────────────────
 
 /// Initialise wgpu and return pointers to device, queue, and auxiliary buffers.
-/// Call once at startup, before any helio_ffi functions.
+///
+/// `out_debug_cam` and `out_cull_stats` are boxed buffers whose ownership
+/// transfers to the caller (and eventually to helio_renderer_new).
 #[no_mangle]
 pub unsafe extern "C" fn bootstrap_init(
     width: u32,
@@ -106,31 +105,33 @@ pub unsafe extern "C" fn bootstrap_init(
     let device = Arc::new(device);
     let queue = Arc::new(queue);
 
-    let debug_cam_buf = device.create_buffer(&wgpu::BufferDescriptor {
+    // Create boxed buffers. Ownership transfers to helio_renderer_new via the
+    // returned raw pointers (the renderer reclaims them with Box::from_raw).
+    let debug_cam_buf = Box::new(device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("debug_camera"),
         size: 256,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
-    });
+    }));
 
-    let cull_stats_buf = device.create_buffer(&wgpu::BufferDescriptor {
+    let cull_stats_buf = Box::new(device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cull_stats"),
         size: 64,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
-    });
+    }));
 
     // Leak one Arc refcount for the FFI boundary.
     ptr::write(out_device, Arc::into_raw(device.clone()) as *mut _);
     ptr::write(out_queue, Arc::into_raw(queue.clone()) as *mut _);
-    ptr::write(out_debug_cam, &debug_cam_buf as *const _ as *mut _);
-    ptr::write(out_cull_stats, &cull_stats_buf as *const _ as *mut _);
+
+    // Leak the boxed buffer pointers. helio_renderer_new takes ownership.
+    ptr::write(out_debug_cam, Box::into_raw(debug_cam_buf) as *mut _);
+    ptr::write(out_cull_stats, Box::into_raw(cull_stats_buf) as *mut _);
 
     STATE = Some(BootstrapState {
         device,
         queue,
-        debug_cam_buf,
-        cull_stats_buf,
         surface: None,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         width,
