@@ -1,0 +1,20 @@
+[package]
+name = "helio-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "C FFI bindings for Helio renderer"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+name = "helio_ffi"
+
+[dependencies]
+helio = { git = "https://github.com/Far-Beyond-Pulsar/Helio.git" }
+helio-core = { git = "https://github.com/Far-Beyond-Pulsar/Helio.git" }
+libhelio = { git = "https://github.com/Far-Beyond-Pulsar/Helio.git" }
+glam = { version = "0.33", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+wgpu = { version = "30.0", default-features = true, features = ["vulkan", "metal", "dx12", "gles", "webgpu", "wgsl"] }
+pollster = "0.4"
+log = "0.4"
